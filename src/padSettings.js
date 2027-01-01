@@ -15,6 +15,7 @@ const ADAPTER = {
   ready: 'connected',
   missing: 'not plugged in',
   busy: 'in use by another program. Close Dolphin, then it is picked up within two seconds',
+  permission: 'no access rights to it',
   unavailable: 'needs the game started with “npm run dev” on this computer',
 };
 const LISTEN_SECONDS = 8;
@@ -119,7 +120,7 @@ export function createPadSettings({ players, changed, manager, gamecube }) {
       }
       const ports = gamecube.pads.filter(({ connected }) => connected).map(({ port }) => port + 1);
       const adapter = `GameCube adapter: ${ADAPTER[gamecube.status] ?? gamecube.status}${gamecube.status === 'ready' ? ports.length ? `, controller in port ${ports.join(' and ')}` : ', no controller plugged into it' : ''}`;
-      const text = `${describe(pad, pads, layout)}\n${adapter}`;
+      const text = `${describe(pad, pads, layout)}\n${adapter}${gamecube.status !== 'ready' && gamecube.detail ? `\n${gamecube.detail}` : ''}`;
       if (status.textContent !== text) status.textContent = text;
     },
   };

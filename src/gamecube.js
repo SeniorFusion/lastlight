@@ -1,6 +1,7 @@
 // Nintendo's GameCube controller adapter (WUP-028). With the WinUSB driver Dolphin needs, Windows does not list it as a game
 // controller and browsers refuse to open it themselves, so the local game server reads it (gamecube-bridge.js) and streams
-// its reports to this page. Each of the four ports appears as a pad with the same shape as a browser Gamepad.
+// its reports to this page. On Linux the kernel binds the adapter to its HID driver; the bridge detaches that driver
+// while it listens. Each of the four ports appears as a pad with the same shape as a browser Gamepad.
 
 /** Address of the bridge on the game server. */
 export const BRIDGE = '/gamecube';
@@ -41,7 +42,8 @@ export const createGameCubePads = () => [0, 1, 2, 3].map((port) => ({
 
 /**
  * Connection to the bridge. status: 'off' (not wanted), 'connecting', 'ready', 'missing' (adapter not plugged in),
- * 'busy' (another program has it, usually Dolphin) or 'unavailable' (this server has no bridge).
+ * 'busy' (another program has it, usually Dolphin), 'permission' (the user may not open it; see detail) or
+ * 'unavailable' (this server has no bridge).
  */
 export function createGameCubeLink() {
   const pads = createGameCubePads();

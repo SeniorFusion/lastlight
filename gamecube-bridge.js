@@ -1,6 +1,8 @@
 // Vite plugin: reads Nintendo's GameCube controller adapter (WUP-028) over USB and streams its reports to the game.
 // Windows only hands the adapter to programs using the WinUSB driver (the one installed with Zadig for Dolphin), and
-// browsers will not open it themselves, so the game server does. See src/gamecube.js for the page's side.
+// browsers will not open it themselves, so the game server does. On Linux the adapter is a plain HID device the kernel
+// binds to usbhid; the bridge detaches that driver while it listens and hands it back afterwards. See src/gamecube.js
+// for the page's side.
 //
 // GET  /gamecube/events            server-sent events: `status` ({ state, detail }) and `report` (37 bytes as hex)
 // POST /gamecube/rumble?port=0&ms=200
@@ -31,24 +33,38 @@ export function gameCubeBridge() {
     if (Number.isFinite(next)) rumbleTimer = setTimeout(applyRumble, next - now);
   }
 
+  /** Frees the interface and hands the kernel driver back, so the system and Dolphin can use the adapter again. */
+  async function giveBack(device, face, freed) {
+    if (!device) return;
+    try { if (face) await device.releaseInterface(face.interfaceNumber); } catch { /* never claimed, or already gone */ }
+    if (freed && face) { try { await device.attachKernelDriver(face.interfaceNumber); } catch { /* already gone */ } }
+    try { await device.close(); } catch { /* already gone */ }
+  }
+
   /** Holds the adapter for as long as somebody listens. Returns true when it could not, so the caller tries again later. */
   async function read(usb) {
     const found = await usb.findDeviceByIds(VENDOR, PRODUCT);
     if (!found) { setStatus('missing'); return true; }
-    let input;
+    let input, face = null, freed = false;
     try {
       await found.open();
       if (!found.configuration) await found.selectConfiguration(1);
-      const [face] = found.configuration.interfaces, { endpoints } = face.alternate;
+      [face] = found.configuration.interfaces;
+      const { endpoints } = face.alternate;
+      // On Linux the kernel keeps the interface (usbhid or hid-generic); claiming fails while it holds it.
+      try { await found.detachKernelDriver(face.interfaceNumber); freed = true; } catch { /* no kernel driver bound */ }
       await found.claimInterface(face.interfaceNumber);
       input = endpoints.find(({ direction }) => direction === 'in').endpointNumber;
       output = endpoints.find(({ direction }) => direction === 'out').endpointNumber;
       await found.transferOut(output, new Uint8Array([START]));
       device = found;
     } catch (error) {
-      // Found but not ours to open: another program holds it.
-      setStatus('busy', String(error.message ?? error));
-      try { await found.close(); } catch { /* was never open */ }
+      // Found but not ours to open: another program holds it, or the user may not open it at all.
+      const why = String(error?.message ?? error);
+      if (/access|permission|denied|EPERM|EACCES/i.test(why)) {
+        setStatus('permission', `The user may not open the adapter: ${why}. A udev rule for 057e:0337 is needed (Steam installs one); re-plug the adapter after adding it.`);
+      } else setStatus('busy', why);
+      await giveBack(found, face, freed);
       return true;
     }
     setStatus('ready');
@@ -65,7 +81,7 @@ export function gameCubeBridge() {
     } finally {
       rumbleUntil.fill(0); await applyRumble();
       const closing = device; device = null; lastReport = '';
-      try { await closing.close(); } catch { /* already gone */ }
+      await giveBack(closing, face, freed);
     }
     return lost;
   }
